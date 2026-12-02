@@ -105,6 +105,14 @@ class Config:
     # MCTS
     num_simulations = 50  # 100 is slightly better and twice as slow
     max_num_considered_actions = 16  # only used by the Gumbel search (see run_search)
+    # ### SEARCH POLICY (2026-12-02): "sampled" = mctx.sampled_muzero_policy (Sampled
+    # ### MuZero: empirical prior from 100 samples at every node); "muzero" =
+    # ### mctx.muzero_policy (original MuZero PUCT, exact softmax prior). Runs before
+    # ### 2026-12-02 used "sampled" with a bug in mctx_dist (raw logits as the prior
+    # ### below the root), see README "Search policy".
+    # CHANGED 2026-12-02: default "sampled" -> "muzero". MuZero with the fixed
+    # sampled search ended at -83 on seeds 22 and 23, plain PUCT at -61.4 / -63.1.
+    search_policy: str = "muzero"
     # Search on the learned model (MuZero). False: oracle ablation, the search
     # runs on the true environment (AlphaZero-style), the networks are unchanged.
     learned_dynamics_search: bool = True
@@ -637,7 +645,14 @@ def run_search(
     #         use_mixed_value=False),
     # )
 
-    return mctx.sampled_muzero_policy(  # muzero_policy
+    # ### SEARCH POLICY
+    search_policies = {
+        "sampled": mctx.sampled_muzero_policy,
+        "muzero": mctx.muzero_policy,
+    }
+    if Config.search_policy not in search_policies:
+        raise ValueError(f"unknown search_policy {Config.search_policy!r}")
+    return search_policies[Config.search_policy](
         params=(),
         rng_key=search_rng,
         root=root,

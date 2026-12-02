@@ -16,7 +16,7 @@ This is a reimplementation of the infamous [AlphaZero](https://arxiv.org/abs/171
 
 ### Potential future extensions (if I have time...)
 
-* Enable choosing MCTS version (standard, sampled, Gumbel, stochastic) via Config (has to be manually changed currently).
+* Enable choosing the Gumbel and stochastic MCTS versions via Config (standard and sampled: `search_policy`).
 * Support for continuous action spaces
 
 
@@ -26,7 +26,7 @@ The working [MuZero](https://arxiv.org/abs/1911.08265) is `muzero.py`. It was co
 
 ### Results on Acrobot-v1
 
-Seed 22 unless noted, 1M environment steps. Evaluation uses the most-visited root action, without Dirichlet noise (`eval/*` in `muzero.py`, `eval_visits/*` in `muzero_ablate.py`).
+Seed 22 unless noted, 1M environment steps. **All results in this table, and all other results in this README except [Search policy](#search-policy), were produced with a bug in the sampled search** (raw logits used as the prior below the root, see [Search policy](#search-policy)). They also come from earlier configurations: with the committed code before the fix, the default reproduces −62.9 on seed 22, but never reaches the goal on seed 23 within 1M steps. Evaluation uses the most-visited root action, without Dirichlet noise (`eval/*` in `muzero.py`, `eval_visits/*` in `muzero_ablate.py`).
 
 | Setup | Final return (last evaluations) |
 |---|---|
@@ -43,6 +43,32 @@ The optimum is around −60. Runs end on one of two strategies, about −62 or a
 
 **The quantile head is worth keeping.** It gave the two best runs, −60.5 and −61.0, both better than AlphaZero, with the lowest end-of-run spread (±0.4–0.6). Its weak point is not value accuracy: in the −83 runs the value net was accurate (see [Strategy lock-in](#notes-on-tuning)). So anything that makes runs reliably pick the better strategy should benefit the quantile head most. Then it would be the natural default. Try it with `num_atoms=8` and compare on several seeds.
 
+### Search policy
+
+`search_policy` chooses the MCTS variant in `muzero.py` and `alphazero.py`:
+- `"muzero"` (default): `mctx.muzero_policy`, the original MuZero / AlphaZero PUCT search with the exact softmax prior.
+- `"sampled"`: `mctx.sampled_muzero_policy`, [Sampled MuZero](https://arxiv.org/abs/2104.06303). The prior at every node is an empirical distribution from 100 samples of the policy. That is meant for large or continuous action spaces.
+
+**Bug, fixed on 2026-12-02.** In `mctx_dist`, `_make_sampled_recurrent_fn` discarded the result of `.replace(prior_logits=empirical_probs)`. So below the root the tree kept the raw policy logits, and `sampled_muzero_action_selection` used them directly as probabilities in the PUCT bonus √N·c·p/(n+1). Only the root prior was right.
+- **Effect on the search:** logit gaps of 4–5 outweigh the normalised Q in [0, 1], and negative logits give a penalty. So selection below the root mostly followed the highest-logit action, and each root action was evaluated by a narrow, deep line (depth about 12 on average, up to 25, with 50 simulations).
+- **What still worked:** the root, and with it the policy targets, was correct.
+- **Who was affected:** both `muzero.py` and `alphazero.py` used this search until the fix.
+
+**Comparison** (1M steps, last three evaluations; MuZero default config with the scalar head; AlphaZero default config):
+
+| Run | Before the fix | Sampled, fixed | Plain PUCT (`"muzero"`) |
+|---|---|---|---|
+| MuZero seed 22 | −63.1, −62.6, −63.0 | −82.4, −85.2, −83.3 | **−62.5, −61.6, −61.2** (±0.6–0.8 at the end) |
+| MuZero seed 23 | −500: never reached the goal | −83.0, −82.8, −83.0 | **−63.1, −63.2, −63.0** |
+| AlphaZero seed 20 | −61.8, −61.7, −61.5 (the reference above) | −62.1, −62.3, −61.9 | −62.0, −61.1, −61.3 |
+| AlphaZero seed 22 | −61.6, −60.7, −61.8 | −61.6, −60.9, −61.0 | −60.7, −60.7, −61.1 |
+
+- **MuZero:** plain PUCT ended on the −62 strategy on both seeds, at AlphaZero level on seed 22. The fixed sampled search ended on the −83 strategy on both.
+  - A likely reason: with 3 actions and 100 samples, an action with prior 0.01 gets no sample 37% of the time (0.99¹⁰⁰). It then has prior 0 and is never visited. With the fix this now happens at every node, not only at the root, so alternative multi-step lines are cut off (see [Strategy lock-in](#notes-on-tuning)).
+  - With plain PUCT, the goal was reached later on seed 22: first solved at about 470k steps, against about 250k before the fix.
+- **AlphaZero:** hardly affected. The true environment makes its search robust, and plain PUCT is equal or slightly better.
+- **Caveat:** two seeds per variant. The −62/−83 outcome is close to chance per run, so this needs more seeds. But the pattern (2/2 at −83 against 2/2 at −62) matches the mechanism above.
+
 ### Recommended settings
 
 These are the defaults in `muzero.py`, unless the table says otherwise.
@@ -57,7 +83,8 @@ These are the defaults in `muzero.py`, unless the table says otherwise.
 | Unrolled loss | `dynamics_gradient_scale` | `0.5` | MuZero's gradient scaling at the dynamics input. |
 | Unrolled loss | per-step loss weights | always on | Weight 1 at k=0 and 1/K for each k≥1, as in MuZero. |
 | Unrolled loss | `consistency_loss_coef` | `0.0` | Not in the original MuZero. 2.0 (EfficientZero) helped the scalar head bootstrap before reward-aware PER existed. |
-| Search | `num_simulations` | `50` | 100 is slightly better and twice as slow. |
+| Search | `search_policy` | `"muzero"` | Plain PUCT. The sampled search ended at −83 on both seeds tested (see [Search policy](#search-policy)). |
+| Search | `num_simulations` | `50` | 100 is slightly better and twice as slow. | (Measured with the buggy sampled search.)
 | Search | Dirichlet α, fraction; `pb_c_init`, `pb_c_base` | 0.3, 0.25; 1.25, 19652 | MuZero's values. |
 | Replay | `max_replay_size`, `min_replay_size`, `replay_buffer_batch_size` | 32768, 8192, 128 | 8192 was too small. A batch of 256 made no difference. |
 | Replay | `per_alpha`, `per_beta_anneal` (0.4 → 1.0), `per_epsilon` | 0.6, `True`, 1e-6 | EfficientZero's values. |
@@ -141,6 +168,7 @@ Before the normalisation change (seed 22 only): no memory −500, stacking −50
 - For the quantile head, keep `qr_kappa=1`. κ=10 was worse on both seeds: −61.6 instead of −60.5 on seed 22, and −94 instead of −83 on seed 23. Its value error was higher throughout.
 
 **Strategy lock-in (−62 vs −83)**
+- *Measured with the buggy sampled search* (see [Search policy](#search-policy)). The collapsed visits below (all 50 or 400 simulations on one action) partly come from the sampled root: actions whose prior gets no sample have prior 0 and are never visited. With plain PUCT, MuZero ended on the −62 strategy on both seeds tested.
 - Diagnosis (seed-23 quantile run, final checkpoint at −83 vs the reanalyze run's checkpoint at −61, true-environment rollouts from every state of the −83 episodes):
   - No single-action change helps: changing only the current action and then following the −83 policy gives returns within about 1 of each other at all 338 states.
   - A multi-step change helps a lot: from about step 12–14, the −61 policy's continuation is about 11 better in discounted return (about 20 steps shorter).

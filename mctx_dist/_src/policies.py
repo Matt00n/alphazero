@@ -560,7 +560,10 @@ def _make_sampled_recurrent_fn(
                                             temperature=temperature, 
                                             num_samples=num_samples, 
                                             key=sample_key)
-    recurrent_fn_output.replace(prior_logits=empirical_probs)
+    ### BUGFIX 2026-12-02: the result of .replace was discarded, so interior nodes
+    ### kept the raw policy logits and sampled_muzero_action_selection used them
+    ### directly as probabilities in the PUCT bonus (only the root prior was right).
+    recurrent_fn_output = recurrent_fn_output.replace(prior_logits=empirical_probs)
     return recurrent_fn_output, nstate
   
   return sampled_recurrent_fn

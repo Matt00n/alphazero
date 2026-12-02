@@ -75,6 +75,11 @@ class Config:
     # MCTS
     num_simulations = 30
     max_num_considered_actions = 16
+    # ### SEARCH POLICY (2026-12-02): "sampled" = mctx.sampled_muzero_policy,
+    # ### "muzero" = mctx.muzero_policy (plain PUCT). See muzero.py Config.
+    # CHANGED 2026-12-02: default "sampled" -> "muzero" (equal or slightly better here,
+    # and the original AlphaZero search).
+    search_policy: str = "muzero"
     l2_coef = 1e-4 # 1e-4
     vf_cost = 0.5
     use_gae = True
@@ -366,7 +371,12 @@ def actor_step(
     #         use_mixed_value=use_mixed_value),
     # )
 
-    policy_output = mctx.sampled_muzero_policy( # muzero_policy
+    # ### SEARCH POLICY
+    search_policy = {
+        "sampled": mctx.sampled_muzero_policy,
+        "muzero": mctx.muzero_policy,
+    }[Config.search_policy]
+    policy_output = search_policy(
         params=(),
         rng_key=search_rng,
         root=root,
