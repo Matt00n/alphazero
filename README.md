@@ -31,7 +31,7 @@ Seed 22 unless noted, 1M environment steps. **All results in this table, and all
 | Setup | Final return (last evaluations) |
 |---|---|
 | AlphaZero (`alphazero.py`, true environment in search) | −61.5 … −61.9 (spread 0.6–0.9) |
-| **MuZero, scalar value head (MSE), 50 simulations (default)** | **−62.3 ± 1.2; seed 23: −62.1 ± 0.4** |
+| MuZero, scalar value head (MSE), 50 simulations | −62.3 ± 1.2; seed 23: −62.1 ± 0.4 |
 | MuZero, scalar head + reanalyze | −63.0 ± 2.1 |
 | MuZero, quantile value head (8 quantiles), 50 simulations | −60.5 ± 0.6; seed 23: −82.7 ± 1.7 |
 | MuZero, quantile head + reanalyze | −82.2 ± 2.5; seed 23: −61.0 ± 0.4 |
@@ -39,9 +39,9 @@ Seed 22 unless noted, 1M environment steps. **All results in this table, and all
 | MuZero, categorical head in raw space (81 atoms) | −64.3 ± 3.3 |
 | MuZero, MuZero's categorical h-space head (81 / 201 / 601 atoms) | unstable, −70 … −500 |
 
-The optimum is around −60. Runs end on one of two strategies, about −62 or about −83 (one extra swing). The scalar head reached −62 in all three of its runs. The quantile head gave the best single run but ended at −83 in two of four. Reanalyze flipped the quantile head's outcome on both seeds, in opposite directions, so the choice of strategy looks like chance per run rather than an effect of either option.
+**Current default (since 2026-12-03): quantile head with plain PUCT, −60.4 … −61.1 on seeds 22–25** (see [Search policy](#search-policy)). The rest of this paragraph describes the runs with the buggy search. The optimum is around −60. Runs end on one of two strategies, about −62 or about −83 (one extra swing). The scalar head reached −62 in all three of its runs. The quantile head gave the best single run but ended at −83 in two of four. Reanalyze flipped the quantile head's outcome on both seeds, in opposite directions, so the choice of strategy looks like chance per run rather than an effect of either option.
 
-**The quantile head is worth keeping.** It gave the two best runs, −60.5 and −61.0, both better than AlphaZero, with the lowest end-of-run spread (±0.4–0.6). Its weak point is not value accuracy: in the −83 runs the value net was accurate (see [Strategy lock-in](#notes-on-tuning)). So anything that makes runs reliably pick the better strategy should benefit the quantile head most. Then it would be the natural default. Try it with `num_atoms=8` and compare on several seeds.
+**The quantile head is the default again (2026-12-03).** With the fixed search it ended at −60.4 … −61.1 on 4 of 4 seeds, better than the scalar head on every seed (see [Search policy](#search-policy)). It was made the scalar head's backup on 2026-11-17 only because it ended at −83 in two of four runs, and that lock-in came largely from the search bug. Earlier notes, with the buggy search: It gave the two best runs, −60.5 and −61.0, both better than AlphaZero, with the lowest end-of-run spread (±0.4–0.6). Its weak point is not value accuracy: in the −83 runs the value net was accurate (see [Strategy lock-in](#notes-on-tuning)). So anything that makes runs reliably pick the better strategy should benefit the quantile head most.
 
 ### Search policy
 
@@ -54,7 +54,7 @@ The optimum is around −60. Runs end on one of two strategies, about −62 or a
 - **What still worked:** the root, and with it the policy targets, was correct.
 - **Who was affected:** both `muzero.py` and `alphazero.py` used this search until the fix.
 
-**Comparison** (1M steps, last three evaluations; MuZero default config with the scalar head; AlphaZero default config):
+**Comparison** (1M steps, last three evaluations; MuZero with the scalar head, the default at the time; AlphaZero default config):
 
 | Run | Before the fix | Sampled, fixed | Plain PUCT (`"muzero"`) |
 |---|---|---|---|
@@ -65,9 +65,23 @@ The optimum is around −60. Runs end on one of two strategies, about −62 or a
 
 - **MuZero:** plain PUCT ended on the −62 strategy on both seeds, at AlphaZero level on seed 22. The fixed sampled search ended on the −83 strategy on both.
   - A likely reason: with 3 actions and 100 samples, an action with prior 0.01 gets no sample 37% of the time (0.99¹⁰⁰). It then has prior 0 and is never visited. With the fix this now happens at every node, not only at the root, so alternative multi-step lines are cut off (see [Strategy lock-in](#notes-on-tuning)).
-  - With plain PUCT, the goal was reached later on seed 22: first solved at about 470k steps, against about 250k before the fix.
+  - With plain PUCT, the goal was reached later on seed 22: first solved at about 480k steps, against about 220k before the fix.
 - **AlphaZero:** hardly affected. The true environment makes its search robust, and plain PUCT is equal or slightly better.
 - **Caveat:** two seeds per variant. The −62/−83 outcome is close to chance per run, so this needs more seeds. But the pattern (2/2 at −83 against 2/2 at −62) matches the mechanism above.
+
+**Quantile head with plain PUCT** (`num_atoms=8`; last three evaluations; "solved" is the first evaluation that reaches the goal in every episode, eval every ~43k steps):
+
+| Seed | Quantile head (default) | Scalar head (`num_atoms=1`) |
+|---|---|---|
+| 22 | **−61.2, −61.0, −61.1** (solved at ~220k) | −62.5, −61.6, −61.2 (~480k) |
+| 23 | **−63.9, −60.5, −60.4** (~400k) | −63.1, −63.2, −63.0 (~570k) |
+| 24 | **−61.0, −60.3, −60.6** (~95k) | −63.3, −62.9, −63.1 (~95k) |
+| 25 | **−61.2, −61.1, −60.7** (~140k) | −62.8, −63.0, −62.5 (~95k) |
+| Mean of the final evaluation | **−60.7** | −62.5 |
+
+- With plain PUCT the quantile head ended on the −62 strategy in 4 of 4 runs (with the buggy sampled search: 2 of 4), and at or slightly above AlphaZero level (−61.1 … −61.3 on its two seeds) in all four.
+- It beat the scalar head on every seed, by about 1.8 on average. It reached the goal much earlier on seeds 22 and 23, at the same time on seed 24, and one evaluation later on seed 25.
+- End-of-run spread is small (±0.7–1.1), except for single noisy evaluations (±9.7 on seed 23 two evaluations before the end, ±4.6 in the last evaluation on seed 24).
 
 ### Recommended settings
 
@@ -75,7 +89,7 @@ These are the defaults in `muzero.py`, unless the table says otherwise.
 
 | Group | Setting | Value | Note |
 |---|---|---|---|
-| Value head | `categorical_value`, `num_atoms`, `qr_kappa` | `False`, `1`, `1.0` | Scalar MSE head on raw returns: no transform bias, no binning. `num_atoms=8` gives the quantile head: best single run, less robust. |
+| Value head | `categorical_value`, `num_atoms`, `qr_kappa` | `False`, `8`, `1.0` | Quantile head (8 quantiles, quantile Huber loss) on raw returns: no transform bias, no binning. −60.7 on average over seeds 22–25, against −62.5 for the scalar MSE head (`num_atoms=1`). Default since 2026-12-03 (scalar from 2026-11-17 to 2026-12-02). |
 | Reward head | `reward_support_max` | `None` | MuZero's 601-atom categorical reward head. |
 | Value targets | `use_gae`, `gae_lambda`, `n_step_gamma` | `True`, `0.95`, `0.99` | GAE over the *stored* MCTS search values, as in AlphaZero. Do not bootstrap from the online network at loss time. |
 | Model | `learned_dynamics_search` | `True` | Full MuZero. `False` runs the search on the true environment (oracle ablation). |

@@ -129,13 +129,16 @@ class Config:
     #   categorical_value = False, num_atoms = 1  -> scalar head, MSE loss
     #   categorical_value = False, num_atoms > 1  -> quantile-regression head with
     #       num_atoms quantiles, quantile Huber loss (kappa = qr_kappa), as in
-    #       AlphaTensor. The search uses the quantile mean. Best single run on
-    #       Acrobot (-60.5), but ended on the -83 strategy in 2 of 4 runs.
+    #       AlphaTensor. The search uses the quantile mean. Best head on Acrobot:
+    #       -60.4 ... -61.1 on seeds 22-25 with plain PUCT (scalar -61.2 ... -63.1).
     #   categorical_value = True                  -> categorical head, two-hot
     #       cross-entropy over the support below (MuZero Appendix F).
     # CHANGED 2026-11-17: default 8 (QR) -> 1 (scalar). The scalar head reached the
     # -62 strategy in 3 of 3 runs (seeds 22, 23, seed 22 + reanalyze), QR in 2 of 4.
-    num_atoms: int = 1
+    # CHANGED 2026-12-03: default back to 8 (QR). The 2026-11-17 runs used the buggy
+    # sampled search (see search_policy). With plain PUCT, QR ended at -60.4 ... -61.1
+    # on 4 of 4 seeds and beat the scalar head on every seed (mean -60.7 vs -62.5).
+    num_atoms: int = 8
     qr_kappa: float = 1.0
     categorical_value: bool = False
     # categorical supports: range (+-max, in h-space) and atom spacing.
